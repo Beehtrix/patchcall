@@ -119,7 +119,10 @@ func (r *Resolver) version(ctx context.Context, w Workload, ref Ref, app App) (s
 		if tag, err = r.Registry.VersionFromDigest(ctx, ref, w.Digests); err != nil {
 			return "", "registry lookup failed: " + err.Error()
 		}
-		r.Digests[key] = tag
+		// Only cache a tag we actually found — an empty miss must be retried later
+		if tag != "" {
+			r.Digests[key] = tag
+		}
 	}
 	if tag == "" {
 		return "", ""
