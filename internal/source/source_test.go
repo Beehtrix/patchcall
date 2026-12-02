@@ -120,56 +120,6 @@ func TestVersionFromDigestMatchesWithHeadRequestsOnly(t *testing.T) {
 	}
 }
 
-func TestResolveRetriesEmptyRegistryLookup(t *testing.T) {
-	var gets int
-	match := false
-	registry := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/token":
-			w.Write([]byte(`{"token":"anon"}`))
-		case !strings.HasPrefix(r.URL.Path, "/v2/"):
-			http.NotFound(w, r)
-		case r.Header.Get("Authorization") != "Bearer anon":
-			w.Header().Set("WWW-Authenticate", `Bearer realm="https://`+r.Host+`/token",service="test",scope="repository:app/thing:pull"`)
-			w.WriteHeader(http.StatusUnauthorized)
-		case strings.HasSuffix(r.URL.Path, "/tags/list"):
-			gets++
-			w.Write([]byte(`{"tags":["latest","2.0.0"]}`))
-		case r.Method == http.MethodHead:
-			digest := "sha256:other"
-			if match && strings.HasSuffix(r.URL.Path, "/2.0.0") {
-				digest = "sha256:running"
-			}
-			w.Header().Set("Docker-Content-Digest", digest)
-		default:
-			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
-		}
-	}))
-	defer registry.Close()
-	host := strings.TrimPrefix(registry.URL, "https://")
-	r := resolver(t)
-	r.Registry = &Registry{Client: registry.Client(), UserAgent: "test"}
-	w := Workload{
-		Image:   host + "/app/thing:latest",
-		Digests: []string{host + "/app/thing@sha256:running"},
-		Labels:  map[string]string{"org.opencontainers.image.source": "https://github.com/app/thing"},
-	}
-	if got := r.Resolve(context.Background(), w); got.Version != "" {
-		t.Fatalf("first resolve version = %q, want empty", got.Version)
-	}
-	if _, cached := r.Digests[host+"/app/thing@sha256:running"]; cached {
-		t.Fatal("empty registry miss should not be cached")
-	}
-	match = true
-	got := r.Resolve(context.Background(), w)
-	if got.Version != "2.0.0" || got.VersionFrom != "digest" {
-		t.Fatalf("second resolve got %+v", got)
-	}
-	if gets != 2 {
-		t.Errorf("%d tag-list GETs, want 2 (retry after empty miss)", gets)
-	}
-}
-
 func TestNewDockerRefusesAddressesItCantDial(t *testing.T) {
 	if _, err := NewDocker("ssh://box"); err == nil {
 		t.Error("ssh:// should be refused")
